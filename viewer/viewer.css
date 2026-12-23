@@ -1,0 +1,420 @@
+:root {
+  --bg: #101112;
+  --panel: #17181a;
+  --line: #2b2d30;
+  --text: #e8e9ea;
+  --muted: #9a9da3;
+  --dim: #6f7278;
+  --accent: #4c8dd9;
+  --accent-strong: #3d74bd;
+  --accent-soft: rgba(76, 141, 217, 0.14);
+  --danger: #d9534f;
+  font-synthesis: none;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-weight: 400;
+  overflow: hidden;
+}
+
+h1, h2, h3, .host-name, .logo strong {
+  font-weight: 600;
+}
+
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+.hidden { display: none !important; }
+
+.stage {
+  position: fixed;
+  inset: 0;
+  background: #000;
+  outline: none;
+  overflow: hidden;
+}
+
+#screenCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* JS sizes this element to the exact drawn-frame rect (fitCanvasToStage)
+     and the bitmap fills the element box; object-fit is only the pre-JS
+     initial state. Do not rely on object-fit contain/fill interpretation —
+     browsers differ on canvas replaced-element handling, which desynced
+     the picture from the cursor geometry. */
+  object-fit: fill;
+  object-position: 50% 50%;
+  cursor: none !important;
+  image-rendering: auto;
+  background: #000;
+}
+.stage.controlling #screenCanvas { cursor: none !important; }
+
+/* Client-drawn remote cursor. Hidden by default (and whenever the host says
+   the cursor is not visible); JS reveals it only while a stream is live. */
+.remote-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 4;
+  display: block;
+  width: 24px;
+  height: 24px;
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  visibility: hidden;
+  opacity: 0;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+  transform-origin: 0 0;
+  backface-visibility: hidden;
+}
+.remote-cursor-invert { mix-blend-mode: difference; }
+
+.topbar {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 14px;
+  background: #101112;
+  border-bottom: 1px solid var(--line);
+  opacity: 1;
+  transition: opacity 0.25s ease;
+}
+.stage.idle .topbar { opacity: 0; pointer-events: none; }
+.stage.idle .controlbar { opacity: 0; pointer-events: none; }
+/* Locked = playing: chrome fully hidden (no clutter over the game).
+   Esc/unlock fades it back (class removed in pointerlockchange). */
+.stage.cursor-locked .topbar,
+.stage.cursor-locked .controlbar { opacity: 0; pointer-events: none; }
+
+.top-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dot {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: var(--dim);
+  flex: 0 0 auto;
+}
+.dot.on { background: #3f9e63; }
+.dot.warn { background: #f2b45c; }
+.dot.err { background: var(--danger); }
+.host-name { font-size: 12.5px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.conn-state { font-size: 10px; color: var(--muted); margin-top: 2px; }
+
+.tag {
+  height: 20px; padding: 0 2px;
+  display: inline-flex; align-items: center;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.tag.p2p { color: var(--accent); }
+
+/* Same-network offer: only shown when the host proved the viewer shares its
+   public IP, so it never nags remote viewers. One hairline bar, no card. */
+.lan-hint {
+  position: absolute;
+  top: 58px; left: 50%; transform: translateX(-50%);
+  z-index: 6;
+  display: flex; align-items: center; gap: 10px;
+  max-width: min(92vw, 560px);
+  padding: 7px 8px 7px 14px;
+  background: #111317;
+  border: 1px solid #1E2025;
+  color: #F3F4F6;
+  font-size: 11.5px;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.lan-hint span { overflow: hidden; text-overflow: ellipsis; }
+.lan-hint-go {
+  flex: 0 0 auto;
+  height: 22px; padding: 0 10px;
+  background: #2563EB; border: 0; color: #fff;
+  font-family: "JetBrains Mono", monospace; font-size: 10px;
+  letter-spacing: 0.06em; text-transform: uppercase;
+}
+.lan-hint-go:hover { background: #1D4ED8; }
+.lan-hint-close {
+  flex: 0 0 auto;
+  height: 22px; width: 22px;
+  background: none; border: 0; color: #8B929E;
+  font-size: 14px; line-height: 1;
+}
+.lan-hint-close:hover { color: #F3F4F6; }
+@media (max-width: 640px) {
+  .lan-hint { white-space: normal; align-items: flex-start; }
+}
+
+.metrics {
+  display: flex; align-items: center; gap: 14px;
+  font-size: 10.5px; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.metrics span { position: relative; }
+.metrics span + span::before {
+  content: ""; position: absolute; left: -7px; top: 3px; bottom: 3px;
+  width: 1px; background: var(--line);
+}
+
+.top-actions { display: flex; align-items: center; gap: 14px; }
+.top-actions select {
+  height: 30px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  padding: 0 2px;
+  font-size: 11px;
+  color: var(--text);
+  outline: none;
+}
+.icon {
+  height: 30px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: #cfd3d8;
+  font-size: 11px;
+}
+.icon:hover { color: var(--text); }
+.icon.active { color: var(--accent); }
+.icon.danger:hover { color: #ffb3b3; }
+
+.waiting {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #101112;
+  text-align: center;
+  pointer-events: none;
+}
+.waiting.hidden { display: none; }
+/* Join panel is now transparent (no card box): keep the waiting layer
+   from bleeding through behind it. */
+.stage:has(.overlay:not(.hidden)) .waiting { display: none; }
+.waiting p { margin: 4px 0 0; font-size: 13.5px; color: #cdd8e2; }
+.waiting span { font-size: 11px; color: var(--dim); }
+.spinner {
+  width: 30px; height: 30px; border-radius: 50%;
+  border: 2px solid rgba(76, 141, 217, 0.18);
+  border-top-color: var(--accent);
+  animation: spin 0.85s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Flat bottom bar: no floating pill box. A plain strip with a top
+   hairline (readable over video without card chrome). */
+.controlbar {
+  position: absolute;
+  left: 0; right: 0;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  background: rgba(16, 17, 18, 0.92);
+  opacity: 1;
+  transition: opacity 0.25s ease;
+}
+
+.media-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: #cfd3d8;
+  font-size: 11.5px;
+}
+.media-btn svg { width: 17px; height: 17px; }
+.media-btn:hover { color: var(--text); }
+.media-btn.on { color: var(--accent); }
+
+.mic-meter {
+  width: 46px; height: 5px;
+  border-radius: 2px;
+  background: #2b2d30;
+  overflow: hidden;
+  margin: 0 4px;
+}
+.mic-meter i { display: block; height: 100%; width: 0%; background: var(--accent); transition: width 0.08s linear; }
+
+.bandwidth-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.bandwidth-control select {
+  height: 30px;
+  max-width: 145px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+}
+
+.control-hint {
+  font-size: 10.5px;
+  color: var(--muted);
+  padding: 0 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 340px;
+}
+
+#cameraPreview {
+  width: 64px; height: 40px;
+  object-fit: cover;
+  background: #000;
+  display: none;
+}
+#cameraPreview.on { display: block; }
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(0, 0, 0, 0.72);
+  overflow: auto;
+}
+.overlay.hidden { display: none; }
+
+/* Flat join panel: no card box — content sits directly on the dimmed
+   backdrop, structured by spacing only. */
+.connect-card {
+  width: min(420px, 100%);
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.logo { display: flex; align-items: center; gap: 11px; margin-bottom: 20px; }
+.logo svg { width: 36px; height: 36px; }
+.logo strong { display: block; font-size: 15px; letter-spacing: 0.2px; }
+.logo span { display: block; font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+
+.overlay-copy h1 { font-size: 22px; margin: 0 0 6px; letter-spacing: -0.2px; }
+.overlay-copy p { margin: 0 0 20px; font-size: 11.5px; color: var(--muted); line-height: 1.55; }
+
+.input-label { display: block; font-size: 11px; color: var(--muted); margin: 12px 0 6px; }
+
+.code-input {
+  width: 100%;
+  height: 46px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  text-align: center;
+  font-family: "Cascadia Mono", "SF Mono", Consolas, monospace;
+  font-size: 27px;
+  letter-spacing: 7px;
+  outline: none;
+}
+.code-input::placeholder { color: #3d4a56; letter-spacing: 5px; }
+.code-input:focus { border-bottom-color: var(--accent); }
+
+.text-input {
+  width: 100%;
+  height: 40px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  padding: 0 2px;
+  color: var(--text);
+  outline: none;
+  font-size: 12.5px;
+}
+.text-input:focus { border-bottom-color: var(--accent); }
+select.text-input { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%238695a5' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E"); background-position: calc(100% - 14px) 50%; background-size: 10px 6px; background-repeat: no-repeat; }
+
+.overlay-error {
+  margin-top: 12px;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--danger);
+  color: #ffc4c4;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.connect {
+  width: 100%;
+  height: 40px;
+  margin-top: 18px;
+  border: 0;
+  border-radius: 3px;
+  background: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+  font-size: 13px;
+}
+.connect:hover { background: var(--accent-strong); }
+.connect:disabled { opacity: 0.55; cursor: default; }
+
+.secure-note { margin-top: 12px; font-size: 10px; color: var(--dim); line-height: 1.45; text-align: center; }
+.secure-note.warn { color: #f2b45c; }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 66px;
+  transform: translateX(-50%);
+  z-index: 30;
+  max-width: min(480px, calc(100vw - 32px));
+  padding: 10px 14px;
+  background: #1d1f22;
+  border: 0;
+  border-left: 2px solid var(--line-strong);
+  color: #e3e6e9;
+  font-size: 11.5px;
+  text-align: center;
+}
+.toast.error { border-left-color: var(--danger); color: #ffc9c9; }
+
+@media (max-width: 760px) {
+  .metrics { display: none; }
+  .top-actions select { display: none; }
+  .control-hint { display: none; }
+  .topbar { padding: 8px 10px; }
+  .connect-card { padding: 0; }
+  .host-name { max-width: 140px; }
+}
+
+/* cursor lock */
+.stage.cursor-locked, .cursor-locked { cursor: none; }
+
+.stage.cursor-locked #screenCanvas, .cursor-locked #screenCanvas { cursor: none; }

@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss: http: https:; media-src 'self' blob: mediastream:">
+  <title>ScreenStream</title>
+  <link rel="stylesheet" href="fonts.css">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+  <div id="stage" class="stage" tabindex="-1">
+    <canvas id="screenCanvas" width="1920" height="1080"></canvas>
+
+    <!-- Client-rendered host cursor: independent of video FPS/latency. Both
+         normal + inverted components share the same transform. Native pointer
+         is hidden only over remote video; a fallback is always rendered. -->
+    <img id="remoteCursor" class="remote-cursor" src="data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'24'%20height%3D'24'%20viewBox%3D'0%200%2024%2024'%3E%3Cpath%20d%3D'M3%202v17l4.5-4.5%203%207%202.8-1.2-3-6.8H17z'%20fill%3D'white'%20stroke%3D'black'%20stroke-width%3D'1.4'%20stroke-linejoin%3D'round'%2F%3E%3C%2Fsvg%3E" alt="" aria-hidden="true" draggable="false">
+    <img id="remoteCursorInvert" class="remote-cursor remote-cursor-invert" src="data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'24'%20height%3D'24'%3E%3C%2Fsvg%3E" alt="" aria-hidden="true" draggable="false">
+
+    <div class="topbar" id="topbar">
+      <div class="top-left">
+        <div class="dot" id="connDot"></div>
+        <div>
+          <div class="host-name" id="hostName">ScreenStream</div>
+          <div class="conn-state" id="connState">Disconnected</div>
+        </div>
+        <span class="tag" id="transportBadge">Relay</span>
+      </div>
+      <div class="metrics">
+        <span id="statResolution">--</span>
+        <span id="statFps">0 fps</span>
+        <span id="statBitrate">0 kbps</span>
+        <span id="statLatency">-- ms</span>
+      </div>
+      <div class="top-actions">
+        <span class="tag" id="modeBadge">1080p60</span>
+        <button id="audioBtn" class="icon active" title="Toggle sound" aria-pressed="true">Sound</button>
+        <button id="cursorLockBtn" class="icon" title="Cursor lock (gaming) - hide local cursor and send relative mouse">Cursor lock</button>
+        <button id="keyboardBtn" class="icon active" title="Toggle mouse and keyboard control">Control</button>
+        <button id="fullscreenBtn" class="icon" title="Fullscreen">Fullscreen</button>
+        <button id="disconnectBtn" class="icon danger" title="Disconnect">Leave</button>
+      </div>
+    </div>
+
+    <div class="lan-hint hidden" id="lanHint">
+      <span>Same network as the host &mdash; the direct connection is much faster.</span>
+      <button id="lanHintGo" class="lan-hint-go">Switch</button>
+      <button id="lanHintClose" class="lan-hint-close" title="Dismiss" aria-label="Dismiss">&times;</button>
+    </div>
+
+    <div class="waiting" id="waiting">
+      <div class="spinner"></div>
+      <p id="waitingText">Waiting for the host video</p>
+      <span>The screen starts automatically when the host is ready.</span>
+    </div>
+
+    <div class="controlbar" id="controlbar">
+      <button id="cameraBtn" class="media-btn" title="Send camera">
+        <svg viewBox="0 0 24 24"><path d="M3 7h11v10H3zM14 10l7-3v10l-7-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        <span>Camera</span>
+      </button>
+      <button id="micBtn" class="media-btn" title="Send microphone">
+        <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <span>Mic</span>
+      </button>
+      <button id="gamepadBtn" class="media-btn" title="Send gamepad">
+        <svg viewBox="0 0 24 24"><path d="M6 10h12a4 4 0 0 1 3.8 5.2l-.5 2A2.5 2.5 0 0 1 19 18l-3-1.5H8L5 18a2.5 2.5 0 0 1-2.3-.8l-.5-2A4 4 0 0 1 6 10Z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9 13h2M8 12v2M15.5 13h.01M17.5 13h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        <span>Gamepad</span>
+      </button>
+      <div class="mic-meter" id="micMeter"><i></i></div>
+      <label class="bandwidth-control" for="resolutionSelect">Resolution / FPS
+        <select id="resolutionSelect" title="Output resolution and frame rate">
+          <option value="1920x1080@60" selected>1920×1080 · 60 fps</option>
+          <option value="native@60">Native host · 60 fps</option>
+          <option value="3840x2160@60">3840×2160 · 60 fps</option>
+          <option value="2560x1440@60">2560×1440 · 60 fps</option>
+          <option value="2560x1080@60">2560×1080 · 60 fps</option>
+          <option value="2048x1152@60">2048×1152 · 60 fps</option>
+          <option value="1920x1200@60">1920×1200 · 60 fps</option>
+          <option value="1680x1050@60">1680×1050 · 60 fps</option>
+          <option value="1600x1200@60">1600×1200 · 60 fps</option>
+          <option value="1600x900@60">1600×900 · 60 fps</option>
+          <option value="1440x900@60">1440×900 · 60 fps</option>
+          <option value="1366x768@60">1366×768 · 60 fps</option>
+          <option value="1360x768@60">1360×768 · 60 fps</option>
+          <option value="1280x1024@60">1280×1024 · 60 fps</option>
+          <option value="1280x960@60">1280×960 · 60 fps</option>
+          <option value="1280x800@60">1280×800 · 60 fps</option>
+          <option value="1280x720@60">1280×720 · 60 fps</option>
+          <option value="1152x864@60">1152×864 · 60 fps</option>
+          <option value="1024x768@60">1024×768 · 60 fps</option>
+          <option value="1024x576@60">1024×576 · 60 fps</option>
+          <option value="800x600@60">800×600 · 60 fps</option>
+          <option value="800x480@60">800×480 · 60 fps</option>
+          <option value="640x480@60">640×480 · 60 fps</option>
+          <option value="640x360@60">640×360 · 60 fps</option>
+          <option value="512x384@60">512×384 · 60 fps</option>
+          <option value="320x240@60">320×240 · 60 fps</option>
+        </select>
+      </label>
+      <label class="bandwidth-control" for="bandwidthSelect">Bandwidth Limit
+        <select id="bandwidthSelect" title="Maximum host video bitrate">
+          <option value="250K">0.25 Mbps</option>
+          <option value="500K">0.5 Mbps</option>
+          <option value="1M">1 Mbps</option>
+          <option value="2M">2 Mbps</option>
+          <option value="3M">3 Mbps</option>
+          <option value="4M">4 Mbps</option>
+          <option value="5M">5 Mbps</option>
+          <option value="6M">6 Mbps</option>
+          <option value="8M">8 Mbps</option>
+          <option value="10M">10 Mbps</option>
+          <option value="12M">12 Mbps</option>
+          <option value="15M">15 Mbps</option>
+          <option value="16M" selected>16 Mbps</option>
+          <option value="20M">20 Mbps</option>
+          <option value="25M">25 Mbps</option>
+          <option value="32M">32 Mbps</option>
+          <option value="50M">50 Mbps</option>
+          <option value="75M">75 Mbps</option>
+          <option value="100M">100 Mbps</option>
+          <option value="">Unlimited</option>
+        </select>
+      </label>
+      <div class="control-hint" id="controlHint">Click the video, then use the remote mouse and keyboard.</div>
+      <video id="cameraPreview" playsinline muted></video>
+    </div>
+
+    <div class="overlay" id="overlay">
+      <div class="connect-card">
+        <div class="logo">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <rect x="2" y="4" width="28" height="19" rx="3" fill="none" stroke="#4c8dd9" stroke-width="2"/>
+            <path d="M11 27h10M16 23v4" stroke="#4c8dd9" stroke-width="2" stroke-linecap="round"/>
+            <path d="M9 10l5 4-5 4" fill="none" stroke="#f6f8fb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="21" cy="14" r="2.4" fill="#f6f8fb"/>
+          </svg>
+          <div>
+            <strong>ScreenStream</strong>
+            <span id="overlayHost">Connect to a host</span>
+          </div>
+        </div>
+
+        <div class="overlay-copy">
+          <h1>Join a remote desktop</h1>
+          <p>Enter the six digit code from the host window. The code is the only credential needed.</p>
+        </div>
+
+        <label class="input-label" for="codeInput">Session code</label>
+        <input id="codeInput" class="code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000">
+
+        <label class="input-label" for="nameInput">Your name</label>
+        <input id="nameInput" class="text-input" maxlength="40" placeholder="Guest">
+
+        <label class="input-label" for="transportSelect">Transport</label>
+        <select id="transportSelect" class="text-input">
+          <option value="auto" selected>Automatic - P2P with relay fallback</option>
+          <option value="p2p">P2P only</option>
+          <option value="websocket">WebSocket relay only - strict networks</option>
+          <option value="tcp">TCP WebSocket relay</option>
+        </select>
+
+        <div class="overlay-error hidden" id="overlayError"></div>
+        <button class="connect" id="connectBtn">Connect</button>
+        <div class="secure-note" id="secureNote">Camera and microphone require the HTTPS link from the host.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="cursor.js"></script>
+  <script src="viewer.js"></script>
+  <script src="gamepad.js"></script>
+</body>
+</html>
